@@ -1,0 +1,5 @@
+playwright==1.65.2
+pytest==8.3.4
+pytest-rerunfailures==15.0
+pytest-xdist==3.6.1
+python-dotenv==1.0.1

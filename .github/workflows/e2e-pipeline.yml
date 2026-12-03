@@ -1,0 +1,83 @@
+name: DiffBrand E2E
+
+# Automatic push/PR triggers commented out for now.
+# Run manually via GitHub Actions ("Run workflow") or uncomment triggers when ready.
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main, master]
+  # pull_request:
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-pytest:
+    name: Python Pytest Playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      DIFFBRAND_BASE_URL: ${{ secrets.DIFFBRAND_BASE_URL }}
+      DIFFBRAND_EMAIL: ${{ secrets.DIFFBRAND_EMAIL }}
+      DIFFBRAND_PASSWORD: ${{ secrets.DIFFBRAND_PASSWORD }}
+      DIFFBRAND_WORKSPACE: ${{ secrets.DIFFBRAND_WORKSPACE }}
+      E2E_ARTIFACTS_DIR: artifacts
+      CI: true
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install Playwright browsers (Python)
+        run: python -m playwright install --with-deps chromium
+
+      - name: Check required E2E secrets are configured
+        id: secrets_check
+        run: |
+          required_vars=("DIFFBRAND_BASE_URL" "DIFFBRAND_EMAIL" "DIFFBRAND_PASSWORD" "DIFFBRAND_WORKSPACE")
+          missing=()
+          for var in "${required_vars[@]}"; do
+            val="${!var}"
+            if [ -z "$val" ]; then
+              missing+=("$var")
+            fi
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "secrets_configured=false" >> $GITHUB_OUTPUT
+            echo "Missing required secrets: ${missing[*]}"
+            echo "Skipping E2E tests - add secrets in repository Settings > Secrets > Actions"
+          else
+            echo "secrets_configured=true" >> $GITHUB_OUTPUT
+            echo "All required E2E secrets are configured"
+          fi
+
+      - name: Run Pytest E2E
+        if: steps.secrets_check.outputs.secrets_configured == 'true'
+        run: pytest -n auto --reruns 1 --reruns-delay 2
+
+      - name: Upload Python failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-failure-artifacts
+          path: |
+            artifacts/traces/**
+            artifacts/screenshots/**
+            artifacts/videos/**
+            artifacts/auth/**
+          if-no-files-found: ignore
+          retention-days: 14

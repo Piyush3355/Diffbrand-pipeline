@@ -1,0 +1,1 @@
+"""Manually managed component modules."""

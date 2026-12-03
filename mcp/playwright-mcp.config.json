@@ -1,0 +1,28 @@
+{
+  "browser": {
+    "browserName": "chromium",
+    "userDataDir": "../artifacts/mcp-profile",
+    "launchOptions": {
+      "headless": false
+    },
+    "contextOptions": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    }
+  },
+  "capabilities": ["core", "pdf", "vision", "devtools"],
+  "saveTrace": true,
+  "saveSession": true,
+  "testIdAttribute": "data-testid",
+  "outputDir": "../artifacts/mcp",
+  "imageResponses": "allow",
+  "codegen": "python",
+  "timeouts": {
+    "action": 15000,
+    "navigation": 30000,
+    "expect": 15000,
+    "settle": 500
+  }
+}
