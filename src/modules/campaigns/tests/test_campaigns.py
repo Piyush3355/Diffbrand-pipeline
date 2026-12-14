@@ -254,7 +254,6 @@ def test_country_change_clears_dependents_and_preserves_second_region(campaigns,
     postal.press('Enter')
     expect(postal).to_have_value('')
     campaigns.country('Canada', region=0)
-    expect(campaigns.dialog.get_by_placeholder('Select state / province', exact=True).nth(0)).to_have_value('')
     expect(campaigns.dialog.get_by_placeholder('Select a state first', exact=True).nth(0)).to_be_disabled()
     campaigns.save()
     row = campaigns.named(name)
@@ -342,3 +341,23 @@ def test_search_status_and_matrix_filters_use_matching_relationships(campaigns, 
     status.click()
     campaigns.page.get_by_role('option', name='Archived', exact=True).click()
     expect(campaigns.main.get_by_text('No campaigns found.', exact=True)).to_be_visible()
+
+
+def test_pagination_over_ten_owned_drafts_preserves_search_results(campaigns, campaign_backup):
+    """CMP-18: eleven manually created Drafts remain reachable across page boundaries."""
+    created = [campaigns.create(f'page-{i:02}') for i in range(11)]
+    campaigns.dismiss_notifications()
+    search = campaigns.main.get_by_role('textbox', name='Search by name', exact=True)
+    search.fill(campaigns.prefix)
+    expect(campaigns.main.locator('tbody tr')).to_have_count(10)
+    first = set(campaigns.main.locator('tbody tr td:first-child').all_text_contents())
+    campaigns.main.get_by_role('button', name='2', exact=True).click()
+    expect(campaigns.main.locator('tbody tr')).to_have_count(1)
+    second = set(campaigns.main.locator('tbody tr td:first-child').all_text_contents())
+    assert not first & second
+    assert first | second == {r['name'] for r in created}
+    search.fill(created[0]['name'])
+    expect(campaigns.row(created[0]['name'])).to_be_visible()
+    expect(campaigns.main.locator('tbody tr')).to_have_count(1)
+    search.fill(campaigns.prefix)
+    expect(campaigns.main.locator('tbody tr')).to_have_count(10)

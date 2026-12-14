@@ -38,3 +38,21 @@ def test_offer_table_mobile_scroll_preserves_row_actions(offers):
     expect(offers.page.get_by_role('menuitem', name='View Content', exact=True)).to_be_visible()
     offers.page.keyboard.press('Escape')
     assert offers.main.get_by_role('table').evaluate('e=>{for(let p=e.parentElement;p;p=p.parentElement){if(p.scrollWidth>p.clientWidth && ["auto","scroll"].includes(getComputedStyle(p).overflowX))return true;}return false;}')
+
+
+def test_offer_compound_filters_match_real_relationships(offers):
+    """OC-04 / TC_CMP_004–006: matching matrix/process and a disjoint matrix."""
+    offers.filter('Matrix Item', 'Custom Automation Platform (Flagship - L1)')
+    expect(offers.main.get_by_role('cell', name=offers.OFFER_NAME, exact=True)).to_be_visible()
+    process = offers.main.get_by_role('row').filter(has_text=offers.OFFER_NAME).get_by_role('cell').nth(3).inner_text()
+    offers.filter('Process', process)
+    offers.filter('Select a segment', 'All')
+    offers.search.fill('Custom Automation')
+    expect(offers.main.get_by_role('cell', name=offers.OFFER_NAME, exact=True)).to_be_visible()
+    assert offers.result_names() == [offers.OFFER_NAME]
+    offers.filter('Matrix Item', 'Tax (Direct and Indirect) (Service - L1)')
+    expect(offers.main.get_by_role('cell', name='No items match your search criteria', exact=True)).to_be_visible()
+    offers.filter('Matrix Item', 'All')
+    offers.filter('Process', 'All')
+    offers.search.fill('')
+    expect(offers.main.get_by_role('cell', name=offers.OFFER_NAME, exact=True)).to_be_visible()
