@@ -15,6 +15,7 @@ from playwright.sync_api import (
     BrowserContext,
     Page,
     Playwright,
+    expect,
     sync_playwright,
 )
 
@@ -106,7 +107,14 @@ def auth_session(browser: Browser, settings: Settings) -> AuthSession:
                 and (now - settings.storage_state_path.stat().st_mtime) < 600
             ):
                 cached_url = landing_url_path.read_text(encoding="utf-8").strip()
-                if cached_url:
+                try:
+                    cache_matches_target = (
+                        settings.workspace_url(cached_url, "brand-brief")
+                        == cached_url.rstrip("/")
+                    )
+                except ValueError:
+                    cache_matches_target = False
+                if cache_matches_target:
                     return AuthSession(
                         storage_state_path=settings.storage_state_path,
                         landing_url=cached_url,
@@ -124,6 +132,22 @@ def auth_session(browser: Browser, settings: Settings) -> AuthSession:
                     settings.auth_password,
                     timeout=settings.navigation_timeout_ms,
                 )
+                target_url = settings.workspace_url(page.url, "brand-brief")
+                if page.url.rstrip("/") != target_url:
+                    page.goto(target_url)
+                    page.wait_for_load_state("networkidle")
+                    if page.get_by_text("Access Denied", exact=True).is_visible():
+                        raise AssertionError(
+                            "Automation account cannot access DIFFBRAND_WORKSPACE; "
+                            "grant brand membership or configure an authorized test account"
+                        )
+                    expect(
+                        page.get_by_role("heading", name="Brand Brief", exact=True)
+                    ).to_be_visible(timeout=settings.navigation_timeout_ms)
+                    if page.url.rstrip("/") != target_url:
+                        raise AssertionError(
+                            "Configured workspace was not accessible; refusing to test another brand"
+                        )
                 tmp_state = auth_dir / "storage_state.tmp.json"
                 context.storage_state(path=str(tmp_state))
                 tmp_state.replace(settings.storage_state_path)

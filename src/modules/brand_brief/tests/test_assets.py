@@ -39,23 +39,28 @@ def test_assets_update_all_fields_and_lists_persist(
     """Updating Tagline, Value Prop, Elevator Pitch, Signals & Advantages persists."""
     new_tagline = "QA Tagline: Built for Zero-Leak Releases"
     new_vp = "QA Value Prop: Automated end-to-end verification in minutes."
+    new_pitch_30 = "QA teams verify their releases with saved, repeatable browser journeys."
+    new_pitch_60 = "QA teams verify complete user journeys. Saved changes remain available after reloading."
     new_signal = "QA Signal: Green CI badge"
     new_adv = "QA Advantage: 100% deterministic Playwright guards"
 
     sections_page.open_assets_modal()
     sections_page.safe_fill(sections_page.assets_tagline_input, new_tagline)
     sections_page.safe_fill(sections_page.assets_value_prop_input, new_vp)
+    sections_page.safe_fill(sections_page.assets_elevator_one_sentence_input, new_pitch_30)
+    sections_page.safe_fill(sections_page.assets_elevator_short_input, new_pitch_60)
     sections_page.add_asset_signal(new_signal)
     sections_page.add_competitive_advantage(new_adv)
     sections_page.save_assets()
 
     sections_page.open(auth_session.landing_url)
-    card_text = sections_page.read_assets_card_text()
-    assert new_tagline in card_text
+    expect(sections_page.assets_card).to_contain_text(new_tagline, timeout=15_000)
 
     sections_page.open_assets_modal()
-    assert sections_page.assets_tagline_input.input_value() == new_tagline
-    assert sections_page.assets_value_prop_input.input_value() == new_vp
+    expect(sections_page.assets_tagline_input).to_have_value(new_tagline)
+    expect(sections_page.assets_value_prop_input).to_have_value(new_vp)
+    expect(sections_page.assets_elevator_one_sentence_input).to_have_value(new_pitch_30)
+    expect(sections_page.assets_elevator_short_input).to_have_value(new_pitch_60)
     assert new_signal in sections_page._get_asset_list_entries("Remove signal entry")
     assert new_adv in sections_page._get_asset_list_entries("Remove competitive advantage entry")
     sections_page.cancel_assets()

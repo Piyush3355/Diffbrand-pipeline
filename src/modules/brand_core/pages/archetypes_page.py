@@ -52,6 +52,15 @@ class ArchetypesPage(BasePage):
         self.assert_section_is_unique()
 
     def open_editor(self) -> Locator:
+        # Close any open Mantine drawers that might intercept clicks
+        drawer_overlay = self.page.locator(".mantine-Drawer-overlay")
+        if drawer_overlay.count() > 0:
+            # Click on the overlay to close the drawer
+            drawer_overlay.first.click(position={"x": 10, "y": 10})
+            self.page.wait_for_timeout(300)
+            # Wait for overlay to disappear
+            expect(drawer_overlay).to_be_hidden(timeout=5000)
+
         self.edit_button.scroll_into_view_if_needed()
         self.safe_click(self.edit_button)
         expect(self.editor).to_be_visible()

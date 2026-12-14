@@ -60,7 +60,7 @@ class Settings:
         return f"{self.base_url.rstrip('/')}/{path.lstrip('/')}"
 
     def workspace_url(self, landing_url: str, path: str) -> str:
-        """Build a route under the workspace proven by the login redirect."""
+        """Use an explicitly configured workspace, or the login redirect default."""
         base = urlsplit(self.base_url)
         landing = urlsplit(landing_url)
         match = re.fullmatch(r"/([^/]+)/brand-brief/?", landing.path)
@@ -68,7 +68,10 @@ class Settings:
             raise ValueError(
                 f"Expected an authenticated workspace Brand Brief URL, got {landing_url!r}"
             )
-        return f"{self.base_url.rstrip('/')}/{match.group(1)}/{path.lstrip('/')}"
+        slug = self.workspace_slug if self.workspace_slug != "default" else match.group(1)
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", slug):
+            raise ValueError("DIFFBRAND_WORKSPACE must be a workspace slug, not a URL")
+        return f"{self.base_url.rstrip('/')}/{slug}/{path.lstrip('/')}"
 
 
 def load_settings() -> Settings:

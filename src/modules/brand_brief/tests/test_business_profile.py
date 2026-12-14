@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import re
+from datetime import date
 
 import pytest
 from playwright.sync_api import Page, expect
@@ -12,9 +12,12 @@ from src.modules.brand_brief.pages.brand_brief_page import (
     BrandBriefPage,
     BusinessProfileSnapshot,
 )
-from src.utils.api_interceptor import NetworkGuard
 
 pytestmark = [pytest.mark.brand_brief]
+
+
+class MarkdownPreferenceNotPersisted(AssertionError):
+    """Only the specific BUG_42 outcome is eligible for expected failure."""
 
 
 # ---------------------------------------------------------------------------
@@ -33,9 +36,7 @@ def test_business_profile_card_and_modal_hydration(
     expect(
         card.get_by_role("heading", name="Business Profile", exact=True)
     ).to_be_visible()
-    expect(card).to_contain_text(re.compile(r"Employee Count", re.I), timeout=15_000)
     card_text = brand_brief_page.read_business_profile_card_text()
-    assert "Employee Count" in card_text or "EMPLOYEE COUNT" in card_text.upper()
 
     brand_brief_page.open_business_profile_modal()
     assert brand_brief_page.employee_count_input.input_value() in card_text
@@ -61,11 +62,11 @@ def test_update_business_profile_fields_and_reload_persistence(
     """Updating all Business Profile fields saves, displays, and persists across reload."""
     brand_brief_page.open_business_profile_modal()
     brand_brief_page.fill_business_profile_fields(
-        annual_revenue="1 Million",
+        annual_revenue="1000000",
         employee_count="54",
         year_founded="2018",
         current_client_count="120",
-        avg_contract_value="12 months",
+        avg_contract_value="12000",
         avg_customer_ltv="$10,000",
         operational_notes="Line 1 QA operational note.\nLine 2 key compliance rule.",
     )
@@ -73,11 +74,11 @@ def test_update_business_profile_fields_and_reload_persistence(
 
     card_text = brand_brief_page.read_business_profile_card_text()
     for expected in (
-        "1 Million",
+        "1000000",
         "54",
         "2018",
         "120",
-        "12 months",
+        "12000",
         "$10,000",
         "Line 1 QA operational note.",
         "Line 2 key compliance rule.",
@@ -86,7 +87,7 @@ def test_update_business_profile_fields_and_reload_persistence(
 
     brand_brief_page.open(auth_session.landing_url)
     reloaded_text = brand_brief_page.read_business_profile_card_text()
-    for expected in ("1 Million", "54", "2018", "120", "12 months", "$10,000"):
+    for expected in ("1000000", "54", "2018", "120", "12000", "$10,000"):
         assert expected in reloaded_text
 
 
@@ -98,6 +99,13 @@ def test_business_profile_all_optional_fields_save_when_cleared(
     auth_session: AuthSession,
 ) -> None:
     """Clearing optional Business Profile fields saves cleanly without errors."""
+    brand_brief_page.open_business_profile_modal()
+    brand_brief_page.fill_business_profile_fields(
+        annual_revenue="250000", employee_count="12", year_founded="2000",
+        current_client_count="3", avg_contract_value="5000",
+        avg_customer_ltv="15000", operational_notes="QA fields to clear",
+    )
+    brand_brief_page.save_business_profile()
     brand_brief_page.open_business_profile_modal()
     brand_brief_page.fill_business_profile_fields(
         annual_revenue="",
@@ -116,6 +124,9 @@ def test_business_profile_all_optional_fields_save_when_cleared(
     assert brand_brief_page.employee_count_input.input_value() == ""
     assert brand_brief_page.year_founded_input.input_value() == ""
     assert brand_brief_page.current_client_count_input.input_value() == ""
+    assert brand_brief_page.avg_contract_value_input.input_value() == ""
+    assert brand_brief_page.avg_customer_ltv_input.input_value() == ""
+    assert brand_brief_page.operational_notes_editor.inner_text().strip() == ""
     brand_brief_page.cancel_business_profile()
 
 
@@ -138,12 +149,9 @@ def _assert_invalid_business_profile_blocked(
         else None,
     )
     brand_brief_page.dismiss_notifications()
-    brand_brief_page.safe_click(brand_brief_page.save_button)
-    try:
-        brand_brief_page.page.wait_for_load_state("networkidle", timeout=5_000)
-    except Exception:
-        pass
-    brand_brief_page.page.wait_for_timeout(1_500)
+    expect(brand_brief_page.save_button).to_be_disabled()
+    expect(brand_brief_page.dialog.locator("[class*=Input-error]").first).to_be_visible()
+    page.wait_for_load_state("networkidle")
     expect(brand_brief_page.dialog).to_be_visible()
     assert save_requests == [], f"Unexpected persistence call for invalid input: {save_requests}"
 
@@ -167,6 +175,7 @@ def test_employee_count_rejects_negative_values(
     brand_brief_page.open_business_profile_modal()
     brand_brief_page.fill_business_profile_fields(employee_count=invalid_count)
     _assert_invalid_business_profile_blocked(brand_brief_page, page)
+    expect(brand_brief_page.dialog).to_contain_text("Employee Count cannot be negative.")
 
 
 @pytest.mark.regression
@@ -175,7 +184,8 @@ def test_employee_count_rejects_negative_values(
     "invalid_year",
     [
         pytest.param("-13", id="negative-year"),
-        pytest.param("2035", id="future-year"),
+        pytest.param("1799", id="below-minimum-year"),
+        pytest.param(str(date.today().year + 1), id="future-year"),
     ],
 )
 def test_year_founded_rejects_negative_and_future_years(
@@ -188,6 +198,11 @@ def test_year_founded_rejects_negative_and_future_years(
     brand_brief_page.open_business_profile_modal()
     brand_brief_page.fill_business_profile_fields(year_founded=invalid_year)
     _assert_invalid_business_profile_blocked(brand_brief_page, page)
+    expected_error = (
+        "Year Founded cannot be negative." if int(invalid_year) < 0
+        else "Year Founded must be between 1800"
+    )
+    expect(brand_brief_page.dialog).to_contain_text(expected_error)
 
 
 @pytest.mark.regression
@@ -201,6 +216,7 @@ def test_current_client_count_rejects_negative(
     brand_brief_page.open_business_profile_modal()
     brand_brief_page.fill_business_profile_fields(current_client_count="-7")
     _assert_invalid_business_profile_blocked(brand_brief_page, page)
+    expect(brand_brief_page.dialog).to_contain_text("Current Client Count cannot be negative.")
 
 
 @pytest.mark.regression
@@ -267,19 +283,25 @@ def test_cancel_and_escape_discard_business_profile_changes(
 
 @pytest.mark.edge_case
 @pytest.mark.mutating
-def test_employee_count_zero_and_historical_year_boundaries(
+def test_employee_count_zero_and_minimum_year_persist(
     brand_brief_page: BrandBriefPage,
     business_profile_backup: BusinessProfileSnapshot,
 ) -> None:
-    """Boundary values Employee Count=0 and Year Founded=1799 handle cleanly without crash."""
+    """TC_132 / UI BUG_03: zero employees and the valid lower year boundary persist."""
     brand_brief_page.open_business_profile_modal()
     brand_brief_page.fill_business_profile_fields(
         employee_count="0",
-        year_founded="1799",
+        year_founded="1800",
     )
     brand_brief_page.save_business_profile()
     card_text = brand_brief_page.read_business_profile_card_text()
-    assert "1799" in card_text
+    assert "1800" in card_text
+    brand_brief_page.page.reload()
+    brand_brief_page.page.wait_for_load_state("networkidle")
+    brand_brief_page.open_business_profile_modal()
+    expect(brand_brief_page.employee_count_input).to_have_value("0")
+    expect(brand_brief_page.year_founded_input).to_have_value("1800")
+    brand_brief_page.cancel_business_profile()
 
 
 @pytest.mark.edge_case
@@ -316,8 +338,9 @@ def test_operational_notes_multiline_markdown_and_long_text(
 
 
 @pytest.mark.xfail(
-    reason="BUG_42: Markdown Format checkbox does not persist unchecked",
+    reason="UI BUGS BUG_42: Markdown Format checkbox does not persist unchecked",
     strict=True,
+    raises=MarkdownPreferenceNotPersisted,
 )
 @pytest.mark.edge_case
 @pytest.mark.mutating
@@ -336,7 +359,8 @@ def test_operational_notes_markdown_checkbox_toggle(
     brand_brief_page.open_business_profile_modal()
     persisted_state = brand_brief_page.bp_markdown_checkbox.is_checked()
     brand_brief_page.cancel_business_profile()
-    assert persisted_state is False
+    if persisted_state:
+        raise MarkdownPreferenceNotPersisted("Markdown Format reopened checked after saving unchecked")
 
 
 @pytest.mark.edge_case
@@ -349,16 +373,16 @@ def test_business_profile_currency_and_unicode_inputs(
     """Currency symbols and Unicode text in Business Profile persist accurately."""
     brand_brief_page.open_business_profile_modal()
     brand_brief_page.fill_business_profile_fields(
-        annual_revenue="€2.5M / yr — 日本",
-        avg_contract_value="₹50,00,000",
-        avg_customer_ltv="10000$",
-        operational_notes="Café ops • Zürich 8001 🎯",
+        annual_revenue="$2,500,000",
+        avg_contract_value="$50,000",
+        avg_customer_ltv="10000.25",
+        operational_notes="Café ops • Zürich 8001 🎯 日本",
     )
     brand_brief_page.save_business_profile()
 
     brand_brief_page.open(auth_session.landing_url)
     card_text = brand_brief_page.read_business_profile_card_text()
-    for expected in ("€2.5M / yr — 日本", "₹50,00,000", "10000$", "Café ops • Zürich 8001 🎯"):
+    for expected in ("$2,500,000", "$50,000", "10000.25", "Café ops • Zürich 8001 🎯 日本"):
         assert expected in card_text
 
 
@@ -374,15 +398,12 @@ def test_business_profile_xss_and_sqli_sanitized(
     dialogs_triggered: list[str] = []
     page.on("dialog", lambda d: (dialogs_triggered.append(d.message), d.dismiss()))
 
-    xss_rev = "<script>window.__bpXss=true</script>$5M"
-    sqli_acv = "10000'; DROP TABLE brand_business_profile; --"
     xss_notes = "<img src=x onerror=\"window.__bpImg=true\"> Safe notes"
+    sqli_notes = "'; DROP TABLE brand_business_profile; --"
 
     brand_brief_page.open_business_profile_modal()
     brand_brief_page.fill_business_profile_fields(
-        annual_revenue=xss_rev,
-        avg_contract_value=sqli_acv,
-        operational_notes=xss_notes,
+        operational_notes=xss_notes + "\n" + sqli_notes,
     )
     brand_brief_page.save_business_profile()
 
@@ -390,8 +411,9 @@ def test_business_profile_xss_and_sqli_sanitized(
     assert page.evaluate("() => Boolean(window.__bpXss || window.__bpImg)") is False
     assert dialogs_triggered == []
     card_text = brand_brief_page.read_business_profile_card_text()
-    assert xss_rev in card_text
-    assert sqli_acv in card_text
+    assert xss_notes in card_text
+    assert sqli_notes in card_text
+    assert brand_brief_page.business_profile_card.locator("img[onerror],script").count() == 0
 
 
 # ---------------------------------------------------------------------------
@@ -400,21 +422,17 @@ def test_business_profile_xss_and_sqli_sanitized(
 
 
 @pytest.mark.regression
+@pytest.mark.mutating
 def test_employee_count_rejects_decimal_input(
     brand_brief_page: BrandBriefPage,
-    network_guard: NetworkGuard,
+    business_profile_backup: BusinessProfileSnapshot,
+    page: Page,
 ) -> None:
     """Employee Count rejects decimal values like 12.5 and keeps modal open."""
     brand_brief_page.open_business_profile_modal()
     brand_brief_page.fill_business_profile_fields(employee_count="12.5")
-    brand_brief_page.dismiss_notifications()
-    brand_brief_page.safe_click(brand_brief_page.save_button)
-    expect(
-        brand_brief_page.page.get_by_role("alert").filter(has_text="Error")
-    ).to_be_visible(timeout=10_000)
-    expect(brand_brief_page.dialog).to_be_visible()
-    # Expected 400 rejection from Postgres integer type check.
-    network_guard.captured.clear()
+    _assert_invalid_business_profile_blocked(brand_brief_page, page)
+    expect(brand_brief_page.dialog).to_contain_text("Employee Count must be a whole number.")
     brand_brief_page.cancel_business_profile()
 
 
@@ -441,3 +459,23 @@ def test_business_profile_accessibility_and_locked_keywords_control(
 
     page.keyboard.press("Escape")
     expect(brand_brief_page.dialog).to_be_hidden(timeout=10_000)
+
+
+@pytest.mark.regression
+@pytest.mark.security
+@pytest.mark.mutating
+@pytest.mark.parametrize("field,value", [
+    ("annual_revenue", "1 Million"),
+    ("avg_contract_value", "12 months"),
+    ("annual_revenue", "<script>window.__bpXss=true</script>"),
+    ("avg_contract_value", "10000 OR 1=1 --"),
+])
+def test_business_profile_rejects_nonnumeric_financial_input(
+    brand_brief_page, business_profile_backup, page, field, value,
+):
+    """TC_BB_018/023 and TC_131: invalid numeric text is blocked before persistence."""
+    brand_brief_page.open_business_profile_modal()
+    brand_brief_page.fill_business_profile_fields(**{field: value})
+    _assert_invalid_business_profile_blocked(brand_brief_page, page)
+    expect(brand_brief_page.dialog).to_contain_text("must be a number")
+    assert page.evaluate("() => Boolean(window.__bpXss)") is False

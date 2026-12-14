@@ -152,6 +152,8 @@ def assets_backup(
     finally:
         sections_page.open(auth_session.landing_url)
         sections_page.restore_assets(snapshot)
+        sections_page.open(auth_session.landing_url)
+        assert sections_page.snapshot_assets() == snapshot, "Assets content was not restored"
 
 
 @pytest.fixture

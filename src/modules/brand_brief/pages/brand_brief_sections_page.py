@@ -19,7 +19,6 @@ class AssetsSnapshot:
     value_proposition: str
     elevator_one_sentence: str
     elevator_short: str
-    elevator_full: str
     signals: tuple[str, ...]
     competitive_advantages: tuple[str, ...]
 
@@ -102,38 +101,23 @@ class BrandBriefSectionsPage(BrandBriefPage):
 
     @property
     def assets_positioning_input(self) -> Locator:
-        return self.dialog.get_by_placeholder(
-            "For [audience], [brand] is the [category] that [differentiator], because [proof]."
-        )
+        return self.dialog.get_by_role("textbox", name="Positioning Statement", exact=True)
 
     @property
     def assets_tagline_input(self) -> Locator:
-        return self.dialog.get_by_placeholder("e.g., Marketing that pays for itself")
+        return self.dialog.get_by_role("textbox", name="Tagline", exact=True)
 
     @property
     def assets_value_prop_input(self) -> Locator:
-        return self.dialog.get_by_placeholder(
-            "e.g., We turn marketing into predictable revenue for mid-market B2B teams"
-        )
+        return self.dialog.get_by_role("textbox", name="10-Second", exact=True)
 
     @property
     def assets_elevator_one_sentence_input(self) -> Locator:
-        return self.dialog.get_by_placeholder(
-            "e.g., We're a Nashville agency that builds websites, content and paid campaigns mid-market B2B teams can trust"
-        )
+        return self.dialog.get_by_role("textbox", name="30-Second", exact=True)
 
     @property
     def assets_elevator_short_input(self) -> Locator:
-        return self.dialog.get_by_placeholder(
-            "e.g., Most agencies sell activity. We build the website, content and paid system that turns marketing into revenue you can see every week"
-        )
-
-    @property
-    def assets_elevator_full_input(self) -> Locator:
-        # 3rd elevator pitch textarea if present, otherwise fallback by index after short
-        textareas = self.dialog.locator("textarea")
-        # Return the textarea right after elevator_short_input if there are >= 6 textareas
-        return textareas.nth(5)
+        return self.dialog.get_by_role("textbox", name="60-Second", exact=True)
 
     def _get_asset_list_entries(self, remove_aria: str) -> tuple[str, ...]:
         btns = self.dialog.get_by_role("button", name=remove_aria, exact=True)
@@ -188,6 +172,8 @@ class BrandBriefSectionsPage(BrandBriefPage):
 
     def save_assets(self) -> None:
         self._save_modal_waiting_for("/rest/v1/brands", {"PATCH"})
+        # Wait for the complete save traffic before a test navigates away.
+        self.page.wait_for_load_state("networkidle", timeout=15_000)
 
     def snapshot_assets(self) -> AssetsSnapshot:
         self.open_assets_modal()
@@ -198,11 +184,6 @@ class BrandBriefSectionsPage(BrandBriefPage):
                 value_proposition=self.assets_value_prop_input.input_value(),
                 elevator_one_sentence=self.assets_elevator_one_sentence_input.input_value(),
                 elevator_short=self.assets_elevator_short_input.input_value(),
-                elevator_full=(
-                    self.assets_elevator_full_input.input_value()
-                    if self.dialog.locator("textarea").count() > 5
-                    else ""
-                ),
                 signals=self._get_asset_list_entries("Remove signal entry"),
                 competitive_advantages=self._get_asset_list_entries(
                     "Remove competitive advantage entry"
@@ -219,8 +200,6 @@ class BrandBriefSectionsPage(BrandBriefPage):
         self.safe_fill(self.assets_value_prop_input, snap.value_proposition)
         self.safe_fill(self.assets_elevator_one_sentence_input, snap.elevator_one_sentence)
         self.safe_fill(self.assets_elevator_short_input, snap.elevator_short)
-        if self.dialog.locator("textarea").count() > 5:
-            self.safe_fill(self.assets_elevator_full_input, snap.elevator_full)
         self.clear_asset_signals()
         for sig in snap.signals:
             self.add_asset_signal(sig)

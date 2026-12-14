@@ -13,7 +13,7 @@ from typing import Any
 
 from playwright.sync_api import Page
 
-_HIGHLIGHT_JS = """() => {
+_HIGHLIGHT_JS = """(preferredSelector) => {
   document.querySelectorAll('[data-qa-bug-overlay="true"]').forEach(el => el.remove());
 
   const isVisible = (el) => {
@@ -27,6 +27,7 @@ _HIGHLIGHT_JS = """() => {
   const scope = dlg && isVisible(dlg) ? dlg : document;
 
   const candidates = [
+    preferredSelector ? document.querySelector(preferredSelector) : null,
     ...scope.querySelectorAll('[aria-invalid="true"], [data-invalid="true"], input:invalid, textarea:invalid'),
     ...document.querySelectorAll('[role="alert"], [data-sonner-toast]'),
     document.activeElement,
@@ -36,7 +37,7 @@ _HIGHLIGHT_JS = """() => {
   const target = candidates[0];
   if (!target) return null;
 
-  target.scrollIntoView({ block: 'center', inline: 'nearest' });
+  target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
   const rect = target.getBoundingClientRect();
 
   // Red circle / oval highlight around the exact field
@@ -103,7 +104,7 @@ class BugEntry:
 def highlight_bug_target(page: Page) -> str:
     """Draw a red circle + badge around the active/invalid field on the page."""
     try:
-        target_desc = page.evaluate(_HIGHLIGHT_JS)
+        target_desc = page.evaluate(_HIGHLIGHT_JS, getattr(page, "_qa_bug_target_selector", None))
         return str(target_desc) if target_desc else "Full page (no active field)"
     except Exception:
         return "Full page"
