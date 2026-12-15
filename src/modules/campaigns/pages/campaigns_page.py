@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from uuid import uuid4
 
 from playwright.sync_api import expect, TimeoutError as PlaywrightTimeoutError
@@ -71,18 +71,31 @@ class CampaignsPage(BasePage):
         assert hasattr(self, 'headers'), 'Authenticated campaign read must finish'
 
     def open_create_form(self):
-        self.main.get_by_role('button', name='Add Campaign', exact=True).click()
+        # The dialog asynchronously fetches brand defaults and then resets its
+        # fields. An enabled Offer selector alone does not mean this has finished.
+        with self.page.expect_response(lambda r: urlsplit(r.url).path.endswith('/brands')
+                and 'campaign_settings' in parse_qs(urlsplit(r.url).query).get('select', [''])[0]) as defaults:
+            self.main.get_by_role('button', name='Add Campaign', exact=True).click()
+        assert defaults.value.ok, 'Campaign defaults request failed'
+        defaults.value.finished()
         expect(self.name_input).to_be_visible()
         expect(self.offer_core_input).to_be_enabled(timeout=25000)
+        self.page.wait_for_load_state('networkidle')
+        expect(self.dialog.locator('[contenteditable=true]')).to_have_count(2)
 
     def prepare(self, suffix='A', evergreen=True, country='United States'):
         self.open_create_form()
-        self.offer_core_input.click()
-        self.page.get_by_role('option', name=self.OFFER_NAME, exact=True).click()
-        self.name_input.fill(self.prefix + '-' + suffix)
         self.dialog.get_by_role('checkbox', name='Evergreen campaign', exact=True).set_checked(evergreen)
         if country:
             self.country(country)
+        self.offer_core_input.click()
+        option = self.page.get_by_role('option', name=self.OFFER_NAME, exact=True)
+        expect(option).to_be_visible()
+        option.click()
+        expect(option).to_have_count(0)
+        expect(self.offer_core_input).to_have_value(self.OFFER_NAME)
+        self.name_input.fill(self.prefix + '-' + suffix)
+        expect(self.name_input).to_have_value(self.prefix + '-' + suffix)
         return self.prefix + '-' + suffix
 
     def editor(self, field):
@@ -160,6 +173,46 @@ class CampaignsPage(BasePage):
     def reload(self):
         self.page.reload()
         self.page.wait_for_load_state('networkidle')
+
+    def _matches_list_response(self, response, search, offset):
+        """Match the requested filter, not another request sharing its prefix."""
+        parts = urlsplit(response.url)
+        query = parse_qs(parts.query)
+        return (
+            response.request.method == 'GET'
+            and parts.path.endswith('/rest/v1/brand_campaigns')
+            and query.get('brand_id') == ['eq.' + self.BRAND_ID]
+            and query.get('name') == ['ilike.%' + search + '%']
+            and query.get('offset', ['0']) == [str(offset)]
+            and query.get('limit') == ['10']
+        )
+
+    def _rendered_list_response(self, response):
+        assert response.ok, f'Campaign list: HTTP {response.status}'
+        rows = response.json()
+        assert isinstance(rows, list), 'Campaign list response must be an array'
+        self.page.wait_for_load_state('networkidle')
+        if rows:
+            # Assert the DOM once against the completed response. Reading the
+            # live cells again after this assertion can capture the next render
+            # (including its loading/empty row) instead of the asserted result.
+            expect(self.main.locator('tbody tr td:first-child')).to_have_text(
+                [row['name'] for row in rows], timeout=15000)
+        else:
+            expect(self.main.get_by_text('No campaigns found.', exact=True)).to_be_visible()
+        return rows
+
+    def search_results(self, text):
+        with self.page.expect_response(
+                lambda r: self._matches_list_response(r, text, 0)) as loaded:
+            self.main.get_by_role('textbox', name='Search by name', exact=True).fill(text)
+        return self._rendered_list_response(loaded.value)
+
+    def list_page(self, number, search):
+        with self.page.expect_response(
+                lambda r: self._matches_list_response(r, search, (number - 1) * 10)) as loaded:
+            self.main.get_by_role('button', name=str(number), exact=True).click()
+        return self._rendered_list_response(loaded.value)
 
     def named(self, name):
         rows = [r for r in self.campaigns() if r['name'] == name and not r.get('deleted_at')]

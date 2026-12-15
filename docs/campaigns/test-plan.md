@@ -1,6 +1,6 @@
 # Campaigns and Offer Core: product understanding and proposed tests
 
-Prepared and updated 2026-12-14. Status: inspected; revised plan ready for user review. Automation has not been implemented or executed for these cases.
+Prepared and updated 2026-12-14. Status: scope approved by the user with edits paused; implementation and sequential verification underway. See coverage.md for executed results.
 
 ## Latest inspection: prerequisite resolved and scope corrected
 
@@ -94,6 +94,6 @@ These are workflow intentions, not finalized field-level tests. Inspect the actu
 - Linked Assets BUG_21: inspect Campaign detail before deciding whether a meaningful fixture is available; no social asset generation.
 - Same-day dates, custom phase mapping, duplicate action, dirty-overlay confirmation and country-specific postal limits remain unresolved. No XFAIL is added merely from workbook status.
 
-## Next gate
+## Approval and implementation adaptations
 
-The existing-offer prerequisite is resolved. Review the revised Campaign manual-workflow scope and Offer Core read-only scope before implementing POMs/tests, as required by the agreed plan-first workflow. Capture a fresh baseline and pause other brand writes before any mutating run. Pending business rules remain pending; they must not become unsupported assertions.
+The user approved the revised scope and confirmed paused edits. Campaign manual workflows and Offer Core read-only tests are implemented; consult coverage.md for current evidence. The live Campaign menu exposes Archive rather than Delete, so CMP-16 tests Archive Cancel/confirmation and preservation. CMP-14 checks the actual Campaign detail code block. CMP-17 remains documented pending deterministic race prerequisites. Pending business rules remain pending; no unsupported assertion substitutes for them.

@@ -2,6 +2,7 @@
 from datetime import date
 import json
 import re
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.sync_api import expect
@@ -343,21 +344,102 @@ def test_search_status_and_matrix_filters_use_matching_relationships(campaigns, 
     expect(campaigns.main.get_by_text('No campaigns found.', exact=True)).to_be_visible()
 
 
+class CampaignSearchStaleResponse(AssertionError):
+    """A confirmed old-page response replaces the current exact search result."""
+
+
+@pytest.mark.regression
+@pytest.mark.xfail(
+    reason='CAMPAIGNS-SEARCH-001 (unfiled): an old page-2 search response overwrites the correct page-1 result (independently reproduced)',
+    strict=True, raises=CampaignSearchStaleResponse)
 def test_pagination_over_ten_owned_drafts_preserves_search_results(campaigns, campaign_backup):
     """CMP-18: eleven manually created Drafts remain reachable across page boundaries."""
     created = [campaigns.create(f'page-{i:02}') for i in range(11)]
     campaigns.dismiss_notifications()
-    search = campaigns.main.get_by_role('textbox', name='Search by name', exact=True)
-    search.fill(campaigns.prefix)
-    expect(campaigns.main.locator('tbody tr')).to_have_count(10)
-    first = set(campaigns.main.locator('tbody tr td:first-child').all_text_contents())
-    campaigns.main.get_by_role('button', name='2', exact=True).click()
-    expect(campaigns.main.locator('tbody tr')).to_have_count(1)
-    second = set(campaigns.main.locator('tbody tr td:first-child').all_text_contents())
-    assert not first & second
-    assert first | second == {r['name'] for r in created}
-    search.fill(created[0]['name'])
-    expect(campaigns.row(created[0]['name'])).to_be_visible()
-    expect(campaigns.main.locator('tbody tr')).to_have_count(1)
-    search.fill(campaigns.prefix)
-    expect(campaigns.main.locator('tbody tr')).to_have_count(10)
+    first = {r['id'] for r in campaigns.search_results(campaigns.prefix)}
+    assert len(first) == 10
+    second = {r['id'] for r in campaigns.list_page(2, campaigns.prefix)}
+    assert len(second) == 1 and not first & second
+    assert first | second == {r['id'] for r in created}
+    # First verify ordinary page-1 search, matching the manual workflow.
+    assert {r['id'] for r in campaigns.list_page(1, campaigns.prefix)} == first
+    exact = campaigns.search_results(created[0]['name'])
+    assert [(r['id'], r['name']) for r in exact] == [(created[0]['id'], created[0]['name'])]
+    restored = {r['id'] for r in campaigns.search_results(campaigns.prefix)}
+    assert restored == first
+
+    # A search from page 2 sends both offset-10 and offset-0 reads. Release
+    # the real old-page response last so this race does not randomly pass.
+    campaigns.list_page(2, campaigns.prefix)
+    target = created[0]['name']
+    held = []
+    pattern = '**/rest/v1/brand_campaigns?*'
+
+    def hold_old_page(route):
+        query = parse_qs(urlsplit(route.request.url).query)
+        if (route.request.method == 'GET'
+                and query.get('brand_id') == ['eq.' + campaigns.BRAND_ID]
+                and query.get('name') == ['ilike.%' + target + '%']
+                and query.get('offset') == ['10']):
+            held.append((route, route.fetch()))
+        else:
+            route.fallback()
+
+    campaigns.page.route(pattern, hold_old_page)
+    try:
+        with campaigns.page.expect_response(
+                lambda r: campaigns._matches_list_response(r, target, 0)) as current:
+            campaigns.main.get_by_role('textbox', name='Search by name', exact=True).fill(target)
+        assert current.value.ok
+        assert [r['id'] for r in current.value.json()] == [created[0]['id']]
+        expect(campaigns.row(target)).to_be_visible()
+        assert len(held) == 1, 'Expected one concurrent old-page request'
+        route, response = held.pop()
+        assert response.ok and response.json() == []
+        with campaigns.page.expect_response(
+                lambda r: campaigns._matches_list_response(r, target, 10)) as old:
+            route.fulfill(response=response)
+        old.value.finished()
+        try:
+            expect(campaigns.main.get_by_text('No campaigns found.', exact=True)).to_be_visible(timeout=5000)
+        except AssertionError:
+            expect(campaigns.row(target)).to_be_visible()
+        else:
+            campaigns.main.get_by_role('textbox', name='Search by name', exact=True).focus()
+            raise CampaignSearchStaleResponse(
+                'Correct offset-0 response contained the exact Campaign and rendered it; '
+                'releasing the unchanged empty offset-10 response replaced it with No campaigns found.')
+    finally:
+        campaigns.page.unroute(pattern, hold_old_page)
+        for route, response in held:
+            route.fulfill(response=response)
+
+
+@pytest.mark.regression
+@pytest.mark.accessibility
+def test_code_block_stays_contained_and_mobile_edit_controls_usable(campaigns, campaign_backup):
+    """CMP-14 / global BUG_43: inspect the real rendered pre block at two widths."""
+    name = campaigns.prepare('code')
+    campaigns.fill_editor('goals', 'X' * 160)
+    campaigns.editor('goals').click()
+    campaigns.dialog.get_by_role('button', name='Code Block', exact=True).nth(0).click()
+    expect(campaigns.editor('goals').locator('pre')).to_have_count(1)
+    campaigns.name_input.click()
+    campaigns.save()
+    row = campaigns.named(name)
+    campaigns.dismiss_notifications()
+    campaigns.action(name, 'View')
+    expect(campaigns.page.get_by_role('heading', name=name, exact=True)).to_be_visible(timeout=25000)
+    block = campaigns.main.locator('pre').filter(has_text='X' * 160)
+    expect(block).to_be_visible()
+    for width in (1440, 375):
+        campaigns.page.set_viewport_size({'width': width, 'height': 900})
+        assert block.evaluate('e=>{const r=e.getBoundingClientRect(),p=e.parentElement.getBoundingClientRect();return r.left>=p.left-1 && r.right<=p.right+1 && r.right<=innerWidth+1;}'), 'Rendered code block escapes its container'
+    campaigns.main.get_by_role('button', name='Back to campaigns', exact=True).click()
+    expect(campaigns.row(name)).to_be_visible()
+    campaigns.edit(row)
+    campaigns.name_input.focus()
+    expect(campaigns.name_input).to_be_focused()
+    campaigns.submit.scroll_into_view_if_needed()
+    expect(campaigns.submit).to_be_visible()
+    campaigns.cancel()
